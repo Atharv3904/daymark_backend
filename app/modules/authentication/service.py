@@ -6,6 +6,11 @@ from psycopg import Connection, OperationalError
 from psycopg_pool import PoolTimeout
 
 from app.core.config import settings
+from app.core.email import (
+    EmailService,
+    ResendEmailService,
+    build_password_reset_url,
+)
 from app.core.exceptions import (
     DatabaseUnavailableError,
     InvalidCredentialsError,
@@ -35,8 +40,13 @@ logger = logging.getLogger(__name__)
 
 
 class AuthService:
-    def __init__(self, repository: AuthRepository | None = None) -> None:
+    def __init__(
+        self,
+        repository: AuthRepository | None = None,
+        email_service: EmailService | None = None,
+    ) -> None:
         self._repository = repository or AuthRepository()
+        self._email_service = email_service or ResendEmailService()
 
     def register(
         self,
@@ -201,11 +211,14 @@ class AuthService:
                     token_hash=hash_token(raw_reset),
                     expires_at=expires_at,
                 )
-                # Dev-only notification placeholder; never log in production.
-                logger.info(
-                    "Password reset requested for user_id=%s (dev link: daymark://reset-password?token=%s)",
-                    user[0],
+                reset_url = build_password_reset_url(
+                    settings.password_reset_url_base,
                     raw_reset,
+                )
+                self._email_service.send_password_reset_email(
+                    to_email=user[1],
+                    reset_url=reset_url,
+                    expires_in_minutes=settings.password_reset_token_expire_minutes,
                 )
         except (PoolTimeout, OperationalError) as exc:
             raise DatabaseUnavailableError() from exc

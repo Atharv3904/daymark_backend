@@ -69,6 +69,18 @@ class DatabaseUnavailableError(AppError):
         )
 
 
+class EmailDeliveryError(AppError):
+    def __init__(
+        self,
+        message: str = "Unable to send email right now. Please try again later.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            error_code="EMAIL_DELIVERY_FAILED",
+            message=message,
+        )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:

@@ -1,12 +1,18 @@
 from datetime import UTC, datetime, timedelta
+import json
+import logging
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
+import httpx
 import jwt
 from fastapi.testclient import TestClient
 from psycopg import Connection
 from psycopg_pool import PoolTimeout
 
 from app.core.config import settings
+from app.core.email import ResendEmailService, build_password_reset_url
+from app.core.exceptions import EmailDeliveryError
 from app.core.security import generate_opaque_token, hash_token, verify_password
 from app.modules.authentication.repository import AuthRepository
 from app.modules.authentication.router import get_auth_service
@@ -186,71 +192,174 @@ def test_logout_single_session_and_global(client: TestClient) -> None:
 
 def test_forgot_and_reset_password_revokes_sessions(
     client: TestClient,
-    db_connection: Connection,
+    caplog,
 ) -> None:
+    sent_emails: list[dict[str, object]] = []
+
+    class _FakeEmailService:
+        def send_password_reset_email(
+            self,
+            *,
+            to_email: str,
+            reset_url: str,
+            expires_in_minutes: int,
+        ) -> None:
+            sent_emails.append(
+                {
+                    "to_email": to_email,
+                    "reset_url": reset_url,
+                    "expires_in_minutes": expires_in_minutes,
+                }
+            )
+
     reg = client.post(
         "/api/v1/auth/register",
         json={"email": "reset@example.com", "password": "OldPassword1"},
     )
-    user_id = reg.json()["user_id"]
     refresh_tok = reg.json()["refresh_token"]
 
-    # Neutral response for unknown email.
-    unknown = client.post(
-        "/api/v1/auth/forgot-password",
-        json={"email": "nobody@example.com"},
+    client.app.dependency_overrides[get_auth_service] = lambda: AuthService(
+        email_service=_FakeEmailService()
     )
-    assert unknown.status_code == 200
+    try:
+        with caplog.at_level(logging.INFO):
+            # Neutral response for unknown email (no email sent).
+            unknown = client.post(
+                "/api/v1/auth/forgot-password",
+                json={"email": "nobody@example.com"},
+            )
+            assert unknown.status_code == 200
+            assert len(sent_emails) == 0
 
-    known = client.post(
-        "/api/v1/auth/forgot-password",
-        json={"email": "reset@example.com"},
+            known = client.post(
+                "/api/v1/auth/forgot-password",
+                json={"email": "reset@example.com"},
+            )
+            assert known.status_code == 200
+            assert known.json() == unknown.json()
+            assert len(sent_emails) == 1
+
+        reset_url = str(sent_emails[0]["reset_url"])
+        assert reset_url.startswith("daymark://app/reset-password?token=")
+        raw_reset = parse_qs(urlparse(reset_url).query)["token"][0]
+        assert raw_reset not in caplog.text
+
+        short_reset = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": raw_reset, "new_password": "123"},
+        )
+        assert short_reset.status_code == 422
+
+        ok_reset = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": raw_reset, "new_password": "NewPassword2"},
+        )
+        assert ok_reset.status_code == 200
+
+        # Token is single-use.
+        reuse_reset = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": raw_reset, "new_password": "AnotherPass3"},
+        )
+        assert reuse_reset.status_code == 400
+
+        # Prior refresh token was revoked on password reset.
+        assert (
+            client.post(
+                "/api/v1/auth/refresh", json={"refresh_token": refresh_tok}
+            ).status_code
+            == 401
+        )
+
+        # New password works for login.
+        new_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "reset@example.com", "password": "NewPassword2"},
+        )
+        assert new_login.status_code == 200
+    finally:
+        client.app.dependency_overrides.pop(get_auth_service, None)
+
+
+def test_expired_reset_token_rejected(
+    client: TestClient,
+    db_connection: Connection,
+) -> None:
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "expired@example.com", "password": "OldPassword1"},
     )
-    assert known.status_code == 200
-    assert known.json() == unknown.json()
-
-    # Insert a known reset token to test /reset-password deterministically.
+    user_id = reg.json()["user_id"]
     raw_reset = generate_opaque_token()
     AuthRepository().create_password_reset_token(
         db_connection,
         user_id=user_id,
         token_hash=hash_token(raw_reset),
-        expires_at=datetime.now(UTC) + timedelta(minutes=15),
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
     )
 
-    short_reset = client.post(
-        "/api/v1/auth/reset-password",
-        json={"token": raw_reset, "new_password": "123"},
-    )
-    assert short_reset.status_code == 422
-
-    ok_reset = client.post(
+    res = client.post(
         "/api/v1/auth/reset-password",
         json={"token": raw_reset, "new_password": "NewPassword2"},
     )
-    assert ok_reset.status_code == 200
+    assert res.status_code == 400
+    assert res.json()["error_code"] == "INVALID_RESET_TOKEN"
 
-    # Token is single-use.
-    reuse_reset = client.post(
-        "/api/v1/auth/reset-password",
-        json={"token": raw_reset, "new_password": "AnotherPass3"},
-    )
-    assert reuse_reset.status_code == 400
 
-    # Prior refresh token was revoked on password reset.
-    assert (
-        client.post(
-            "/api/v1/auth/refresh", json={"refresh_token": refresh_tok}
-        ).status_code
-        == 401
-    )
+def test_resend_email_service_sends_html_and_text_and_handles_errors() -> None:
+    captured: list[dict[str, object]] = []
 
-    # New password works for login.
-    new_login = client.post(
-        "/api/v1/auth/login",
-        json={"email": "reset@example.com", "password": "NewPassword2"},
+    def _ok_handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content.decode("utf-8")))
+        assert request.headers["Authorization"] == "Bearer re_test_key"
+        return httpx.Response(200, json={"id": "email_123"})
+
+    ok_client = httpx.Client(transport=httpx.MockTransport(_ok_handler))
+    service = ResendEmailService(
+        api_key="re_test_key",
+        from_email="DayMark <no-reply@daymark.app>",
+        client=ok_client,
     )
-    assert new_login.status_code == 200
+    reset_url = build_password_reset_url("daymark://app/reset-password", "tok_123")
+    service.send_password_reset_email(
+        to_email="user@example.com",
+        reset_url=reset_url,
+        expires_in_minutes=30,
+    )
+    assert len(captured) == 1
+    assert captured[0]["to"] == ["user@example.com"]
+    assert reset_url in str(captured[0]["html"])
+    assert reset_url in str(captured[0]["text"])
+
+    def _fail_handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, json={"message": "invalid domain"})
+
+    fail_client = httpx.Client(transport=httpx.MockTransport(_fail_handler))
+    failing_service = ResendEmailService(
+        api_key="re_test_key",
+        from_email="DayMark <no-reply@daymark.app>",
+        client=fail_client,
+    )
+    try:
+        failing_service.send_password_reset_email(
+            to_email="user@example.com",
+            reset_url=reset_url,
+            expires_in_minutes=30,
+        )
+        raise AssertionError("Expected EmailDeliveryError")
+    except EmailDeliveryError:
+        pass
+
+    missing_key_service = ResendEmailService(api_key="", from_email="a@b.com")
+    try:
+        missing_key_service.send_password_reset_email(
+            to_email="user@example.com",
+            reset_url=reset_url,
+            expires_in_minutes=30,
+        )
+        raise AssertionError("Expected EmailDeliveryError")
+    except EmailDeliveryError:
+        pass
 
 
 def test_db_unavailable_returns_safe_503(client: TestClient) -> None:
