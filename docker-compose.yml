@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: daymark-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: daymark_db
+      POSTGRES_USER: daymark_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    ports:
+      - "127.0.0.1:5433:5432"
+
+    volumes:
+      - daymark_postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U daymark_user -d daymark_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  daymark_postgres_data:

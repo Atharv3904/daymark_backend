@@ -1,0 +1,58 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from psycopg_pool import PoolTimeout
+
+from app.core.database import pool
+from app.core.exceptions import register_exception_handlers
+from app.modules.authentication.router import router as auth_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    pool.open()
+    pool.wait(timeout=10)
+
+    app.state.db_pool = pool
+
+    yield
+
+    pool.close()
+
+
+app = FastAPI(lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+register_exception_handlers(app)
+app.include_router(auth_router)
+
+
+@app.get("/hii")
+def root():
+    return {"message": "Welcome to DayMark Backend"}
+
+
+@app.get("/db-check")
+def database_check():
+    try:
+        with pool.connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT current_database()")
+                database_name = cursor.fetchone()[0]
+
+        return {
+            "connected": True,
+            "database": database_name,
+        }
+
+    except PoolTimeout:
+        return {
+            "connected": False,
+            "message": "Database connection pool timeout",
+        }
