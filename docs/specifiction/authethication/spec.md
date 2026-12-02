@@ -1,52 +1,125 @@
-## Password Reset Email & Deep-Link Requirements
+# DayMark Backend — Authentication SPEC
 
-### Email Delivery
+**Backend:** FastAPI  
+**Database:** PostgreSQL  
+**Authentication:** JWT Access Token + Refresh Token  
+**Architecture:** Router → Schemas → Service → Repository
 
-- Use **Resend** for password-reset email delivery.
-- Password reset must use an **email link**, not OTP.
-- Keep email provider logic behind an email service abstraction.
-- Store API keys and email configuration securely using environment variables.
-- Email must include DayMark branding, reset link, expiry information, and security notice.
-- Support HTML and plain-text email content.
+## 1. Scope
 
-### Token Security
+Authentication owns:
 
-- Generate secure, random reset tokens.
-- Store only hashed tokens in the database.
-- Tokens must expire after 30 minutes and be single-use.
-- Invalidate previous unused reset tokens when generating a new token.
-- Never log raw reset tokens or sensitive email/provider data.
-- Maintain neutral forgot-password responses to prevent email enumeration.
-- Successful password reset must update the password and revoke existing refresh tokens.
+- Registration and login.
+- JWT authentication and refresh-token lifecycle.
+- Session management and logout.
+- Forgot password and password reset.
+- Email verification and resend verification.
+- Current authenticated user (`/me`).
+- Profile initialization after registration.
 
-### Deep Links
+Profile owns profile data and management.
 
-- Support opening reset-password links directly in the Flutter application.
-- Handle links when the app is:
-  - Already running (warm start).
-  - Closed (cold start).
-- Extract the token and navigate to the reset-password screen.
-- Handle invalid, expired, and already-used tokens safely.
-- Preserve the token during navigation and authentication redirects.
+## 2. Registration and Login
 
-### Configuration
+- Registration requires email and password only.
+- Normalize emails by trimming and lowercasing.
+- Minimum password length: 8 characters; never trim passwords.
+- Hash passwords using Argon2id (recommended; original decision pending).
+- Reject duplicate emails with `409`.
+- Create user and initialize profile within a PostgreSQL transaction.
+- Unverified accounts must be blocked from login (`403`), subject to the approved verification policy.
+- Invalid credentials return generic `401` responses.
 
-- Reset links must be configurable through environment configuration.
-- Production links must use HTTPS.
-- Domain purchase and production domain configuration are deferred.
-- Development link handling must be tested without requiring a purchased domain.
+## 3. Token Authentication
 
-### Testing & Acceptance Criteria
+- Use signed JWT access tokens.
+- Required claims: `sub`, `exp`, `iat`, and `type=access`.
+- Protected APIs use `Authorization: Bearer <access_token>`.
+- Extract user identity only from validated JWT claims.
+- Store only hashed refresh tokens in PostgreSQL.
+- Implement refresh-token rotation and reuse detection.
+- Revoke the token family when a rotated token is reused.
+- Access-token lifetime and refresh-token lifetime require approval.
 
-- Verify email delivery and provider failure handling.
-- Verify token expiration, single-use, and invalid-token scenarios.
-- Verify deep links on Android and iOS.
-- Verify cold-start and warm-start navigation.
-- Verify password reset and refresh-token revocation.
-- Ensure no sensitive tokens appear in logs.
+## 4. Session and Logout
 
-### Scope
+- Support current-session logout and global logout.
+- Current-session logout revokes the relevant refresh token.
+- Global logout revokes all active refresh tokens for the user.
+- Password reset revokes active refresh tokens.
+- Flutter clears locally stored tokens after logout.
+- Stateless access tokens remain valid until expiry unless additional revocation checking is implemented.
 
-- Implement password-reset email delivery and reset-password deep-link handling only.
-- Email verification delivery is out of scope for this implementation.
-- Avoid unrelated authentication refactoring.
+## 5. Password Reset and Email
+
+- Forgot-password always returns neutral `200 OK`, regardless of account existence.
+- Generate cryptographically secure reset tokens using `secrets`.
+- Store only SHA-256 token hashes.
+- Token expires after 30 minutes and is single-use.
+- Invalidate previous unused reset tokens.
+- Validate and consume tokens transactionally.
+- Use PostgreSQL row locking to prevent concurrent reuse.
+- Update password hash and revoke refresh tokens after successful reset.
+- **Email provider: Resend.**
+- Send a reset link, not a six-digit OTP.
+- Never expose raw tokens or provider secrets in logs.
+
+## 6. Email Verification
+
+- Generate single-use verification tokens and store their hashes.
+- Validate expiration and unused state.
+- Mark the account verified after successful validation.
+- Email verification delivery provider remains pending approval.
+
+## 7. API Endpoints
+
+| Method | Endpoint                           |
+| ------ | ---------------------------------- |
+| POST   | `/api/v1/auth/register`            |
+| POST   | `/api/v1/auth/login`               |
+| POST   | `/api/v1/auth/refresh`             |
+| POST   | `/api/v1/auth/logout`              |
+| POST   | `/api/v1/auth/forgot-password`     |
+| POST   | `/api/v1/auth/reset-password`      |
+| POST   | `/api/v1/auth/verify-email`        |
+| POST   | `/api/v1/auth/resend-verification` |
+| GET    | `/api/v1/auth/me`                  |
+
+## 8. Database
+
+Use PostgreSQL with versioned SQL migrations.
+
+Required tables:
+
+- `users`
+- `profiles` (minimal initialization)
+- `refresh_tokens`
+- `auth_action_tokens` (or separate reset and verification token tables)
+
+Use foreign keys, unique constraints, indexes, transactions, and parameterized SQL.
+
+## 9. Security and Testing
+
+- Enforce authentication and user isolation.
+- Apply rate limiting to authentication and token endpoints.
+- Never log passwords, tokens, secrets, or database credentials.
+- Return safe, standardized errors.
+- Test registration, login, token expiry, refresh rotation, reuse detection, logout, password reset, email verification, and unauthorized access using pytest and FastAPI TestClient.
+
+## 10. Pending Decisions
+
+Do not silently assume unresolved decisions:
+
+- JWT signing algorithm.
+- Access-token lifetime.
+- Refresh-token lifetime.
+- Refresh rotation policy.
+- Password hashing algorithm.
+- Email verification delivery.
+- Unverified-account login policy.
+- Logout scope and API error format.
+- Rate-limiting thresholds.
+
+Password-reset email delivery through Resend and the 30-minute reset-token behavior are approved directions.
+
+**Implementation must follow the existing project architecture, relevant skills, and approved decisions.**
