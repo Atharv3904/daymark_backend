@@ -7,7 +7,10 @@ from psycopg_pool import PoolTimeout
 from app.core.database import pool
 from app.core.exceptions import register_exception_handlers
 from app.modules.authentication.router import router as auth_router
+from app.modules.dashboard.router import router as dashboard_router
+from app.modules.productivity.router import router as productivity_router
 from app.modules.profile.router import router as profile_router
+from app.modules.task.router import router as task_router
 
 
 @asynccontextmanager
@@ -33,6 +36,9 @@ app.add_middleware(
 register_exception_handlers(app)
 app.include_router(auth_router)
 app.include_router(profile_router)
+app.include_router(task_router)
+app.include_router(productivity_router)
+app.include_router(dashboard_router)
 
 
 @app.get("/hii")

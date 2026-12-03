@@ -37,6 +37,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
     m1 = Path("migrations/001_create_users_and_profiles.sql").read_text()
     m2 = Path("migrations/002_create_auth_tokens.sql").read_text()
     m3 = Path("migrations/003_update_profiles_and_settings.sql").read_text()
+    m4 = Path("migrations/004_create_tasks_and_categories.sql").read_text()
     with psycopg.connect(test_url, autocommit=True) as setup_conn:
         # Ensure test DB matches live daymark_db schema (no profiles.id).
         setup_conn.execute(
@@ -49,7 +50,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
                       AND table_name = 'profiles'
                       AND column_name = 'id'
                 ) THEN
-                    DROP TABLE IF EXISTS password_reset_tokens, refresh_tokens, profiles, users CASCADE;
+                    DROP TABLE IF EXISTS tasks, categories, password_reset_tokens, refresh_tokens, profiles, users CASCADE;
                 END IF;
             END $$;
             """
@@ -57,6 +58,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
         setup_conn.execute(m1)
         setup_conn.execute(m2)
         setup_conn.execute(m3)
+        setup_conn.execute(m4)
 
     pool = ConnectionPool(conninfo=test_url, min_size=1, max_size=3, open=True)
     pool.wait(timeout=10)
@@ -72,9 +74,12 @@ def db_connection(
 ) -> Generator[psycopg.Connection, None, None]:
     with test_pool.connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "TRUNCATE TABLE password_reset_tokens, refresh_tokens, profiles, users RESTART IDENTITY CASCADE"
-            )
+            cur.execute("DELETE FROM tasks")
+            cur.execute("DELETE FROM categories WHERE is_built_in = FALSE")
+            cur.execute("DELETE FROM password_reset_tokens")
+            cur.execute("DELETE FROM refresh_tokens")
+            cur.execute("DELETE FROM profiles")
+            cur.execute("DELETE FROM users")
         conn.commit()
         yield conn
 

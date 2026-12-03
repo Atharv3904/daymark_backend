@@ -111,6 +111,69 @@ class StorageUnavailableError(AppError):
         )
 
 
+class TaskNotFoundError(AppError):
+    def __init__(self, message: str = "Task not found.") -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            error_code="TASK_NOT_FOUND",
+            message=message,
+        )
+
+
+class InvalidStatusTransitionError(AppError):
+    def __init__(
+        self,
+        message: str = "Task status transition is not allowed.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            error_code="INVALID_STATUS_TRANSITION",
+            message=message,
+        )
+
+
+class TaskValidationError(AppError):
+    def __init__(self, message: str = "Invalid task data.") -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            error_code="TASK_VALIDATION_ERROR",
+            message=message,
+        )
+
+
+class CategoryNotFoundError(AppError):
+    def __init__(self, message: str = "Category not found.") -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            error_code="CATEGORY_NOT_FOUND",
+            message=message,
+        )
+
+
+class DuplicateCategoryError(AppError):
+    def __init__(
+        self,
+        message: str = "A category with this name already exists.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code="DUPLICATE_CATEGORY",
+            message=message,
+        )
+
+
+class BuiltInCategoryError(AppError):
+    def __init__(
+        self,
+        message: str = "Built-in categories cannot be modified or deleted.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="BUILTIN_CATEGORY_IMMUTABLE",
+            message=message,
+        )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:
