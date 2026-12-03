@@ -7,6 +7,7 @@ from psycopg_pool import PoolTimeout
 from app.core.database import pool
 from app.core.exceptions import register_exception_handlers
 from app.modules.authentication.router import router as auth_router
+from app.modules.profile.router import router as profile_router
 
 
 @asynccontextmanager
@@ -31,6 +32,7 @@ app.add_middleware(
 )
 register_exception_handlers(app)
 app.include_router(auth_router)
+app.include_router(profile_router)
 
 
 @app.get("/hii")

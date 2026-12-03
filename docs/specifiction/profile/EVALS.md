@@ -1,143 +1,146 @@
 # EVALS.md — Profile Backend
 
-**Project:** DayMark | **Platform:** FastAPI + PostgreSQL | **Status:** Planned
+**Project:** DayMark | **Platform:** FastAPI + PostgreSQL + Supabase Storage | **Status:** Planned
 
 ## 1. Purpose
 
-Verify that Profile Backend satisfies the requirements defined in `SPEC.md`. Evals must test actual behavior through API, database, and automated tests—not merely code existence.
+Verify Profile Backend against `SPEC.md`. Test actual API behavior, database persistence, Supabase Storage operations, security and automated tests. Code existence alone is not sufficient evidence.
 
-## 2. Profile
+## 2. Profile Management
 
-- [ ] **PROFILE-01:** Retrieve profile for authenticated user.
+- [ ] **PROFILE-01:** Retrieve authenticated user's profile.
 - [ ] Update approved profile fields successfully.
-- [ ] Update name with valid input.
+- [ ] Update `full_name` with valid input.
 - [ ] Reject invalid profile inputs.
 - [ ] Preserve unchanged fields during PATCH.
-- [ ] Profile is associated with the correct authenticated user.
-- [ ] Duplicate profile records are prevented.
+- [ ] Return authoritative email from Authentication.
+- [ ] Prevent duplicate profile records.
+- [ ] Verify profile ownership.
 
-## 3. Profile Photo
+## 3. Profile Photo — Supabase Storage
 
-- [ ] **PROFILE-02:** Upload a valid profile photo.
+- [ ] **PROFILE-02:** Upload valid JPEG, PNG and WebP images.
 - [ ] Replace an existing profile photo.
 - [ ] Remove profile photo successfully.
-- [ ] Retrieve/display the correct photo reference.
-- [ ] Reject unsupported file types.
-- [ ] Reject files exceeding approved size limits.
-- [ ] Reject invalid or corrupted image content.
-- [ ] Ensure users cannot access or modify another user's photo.
+- [ ] Verify actual image is stored in Supabase Storage.
+- [ ] Verify PostgreSQL stores only the image reference.
+- [ ] Retrieve the correct photo reference.
+- [ ] Reject unsupported formats.
+- [ ] Reject files exceeding 5 MB.
+- [ ] Reject corrupted or invalid image content.
+- [ ] Verify user-specific storage paths.
+- [ ] Prevent users from accessing or modifying another user's photo.
+- [ ] Handle Supabase upload, replacement and deletion failures safely.
+- [ ] Verify database and storage consistency after failures.
 
 ## 4. Timezone
 
-- [ ] **PROFILE-03:** Retrieve the user's timezone.
-- [ ] Update timezone successfully.
+- [ ] **PROFILE-03:** Retrieve and update timezone.
 - [ ] Accept valid IANA timezone identifiers.
-- [ ] Reject invalid timezone identifiers.
-- [ ] Verify default timezone is `Asia/Kolkata` (India Standard Time, UTC+05:30).
-- [ ] Verify timezone persistence after restart/re-login.
-- [ ] Verify timezone is available for downstream date, weekly, streak, and reminder calculations.
-- [ ] Verify local date/time calculations use IST correctly when the timezone is `Asia/Kolkata`.
-- [ ] Verify UTC timestamps are converted correctly to IST for display and local date calculations.
+- [ ] Reject invalid identifiers.
+- [ ] Verify default timezone is `Asia/Kolkata`.
+- [ ] Verify persistence after restart and re-login.
+- [ ] Verify timezone is available to downstream features.
+- [ ] Verify UTC-to-IST conversion and local date calculations.
+- [ ] Test approved timezone-change and DST rules.
 
 ## 5. Account & Appearance Settings
 
-- [ ] **PROFILE-04:** Retrieve supported settings.
-- [ ] Update supported settings successfully.
+- [ ] **PROFILE-04:** Retrieve and update supported settings.
 - [ ] Reject invalid setting values.
 - [ ] Preserve unchanged settings during PATCH.
 
-- [ ] **PROFILE-05:** Support `system`, `light`, and `dark` themes.
-- [ ] Default theme is `system` when no preference exists.
+- [ ] **PROFILE-05:** Support `system`, `light` and `dark`.
+- [ ] Default theme is `system`.
 - [ ] Persist theme changes.
 - [ ] Return saved theme after re-login.
-- [ ] Verify Flutter can consume and apply the saved theme.
+- [ ] Verify Flutter can consume the saved preference.
 
-## 6. Reminder & Notification Preferences
+## 6. Reminder Preferences
 
-- [ ] **PROFILE-06:** Retrieve notification preferences.
-- [ ] Update global notification enable/disable preference.
-- [ ] Persist notification preferences for the authenticated user.
-- [ ] Verify disabling notifications updates the saved preference.
-- [ ] Verify enabling notifications updates the saved preference.
-- [ ] Validate reminder preference inputs.
-- [ ] Verify unsupported reminder types are rejected.
+- [ ] **PROFILE-06:** Retrieve approved notification preferences.
+- [ ] Update global notification preference.
+- [ ] Persist preferences for the authenticated user.
+- [ ] Validate supported preference inputs.
+- [ ] Reject unsupported reminder types.
 
 - [ ] **PROFILE-07:** Configure daily planning reminder.
-- [ ] Enable and disable daily planning reminder.
-- [ ] Save a valid reminder time.
-- [ ] Reject invalid reminder times.
-- [ ] Retrieve the saved reminder configuration.
-- [ ] Verify timezone policy is applied correctly.
+- [ ] Enable and disable reminder.
+- [ ] Save valid reminder time.
+- [ ] Reject invalid reminder time.
+- [ ] Retrieve saved configuration.
+- [ ] Verify approved timezone policy.
 
-## 7. Persistence & Database
+**Note:** Shared Notification Service integration is deferred. Scheduling, delivery, cancellation and rescheduling are not required in this implementation.
+
+## 7. Database & Persistence
 
 - [ ] **PROFILE-08:** Profile data persists after API restart.
-- [ ] Settings persist after API restart.
-- [ ] Reminder preferences persist after API restart.
+- [ ] Settings persist after restart.
 - [ ] Theme and timezone persist correctly.
-- [ ] Database constraints prevent invalid data.
-- [ ] Foreign keys and user ownership are enforced.
-- [ ] Migrations execute successfully on a clean database.
-- [ ] Migrations work against an existing database.
-- [ ] No unrelated database schema changes are introduced.
+- [ ] Photo references persist correctly.
+- [ ] Reminder preferences persist where implemented.
+- [ ] Database constraints and foreign keys are enforced.
+- [ ] User ownership is enforced.
+- [ ] Migrations work on a clean database.
+- [ ] Migrations work against the existing database.
+- [ ] Existing registration-time profile creation remains functional.
+- [ ] Existing records are preserved.
+- [ ] `profiles.email` schema drift is reconciled.
+- [ ] No unrelated schema changes are introduced.
 
-## 8. Notification Service Integration
+## 8. Security & User Isolation
 
-- [ ] **PROFILE-09:** Preference changes are communicated to Notification Service.
-- [ ] Global notification disable is reflected in notification behavior.
-- [ ] Daily reminder changes are reflected in scheduling.
-- [ ] Changes trigger appropriate rescheduling or cancellation.
-- [ ] Notification Service remains responsible for execution.
-- [ ] Failed integration is handled consistently.
-- [ ] Profile preferences remain consistent after integration failures/retries.
-
-## 9. Security & User Isolation
-
-- [ ] **PROFILE-10:** All endpoints require authentication.
-- [ ] Unauthenticated requests return the standard authentication error.
-- [ ] User ID is derived from authenticated identity.
-- [ ] Client-provided user IDs cannot override ownership.
-- [ ] User A cannot read User B's profile.
-- [ ] User A cannot update User B's profile.
-- [ ] User A cannot access, replace, or delete User B's photo.
-- [ ] User A cannot read or modify User B's settings.
+- [ ] **PROFILE-10:** All Profile endpoints require authentication.
+- [ ] Unauthenticated requests return standard errors.
+- [ ] User ID comes from `get_current_user_id`.
+- [ ] Client-provided IDs cannot override ownership.
+- [ ] User A cannot access User B's profile, settings or photo.
 - [ ] SQL queries use parameterized inputs.
-- [ ] Sensitive profile data is not exposed in logs.
+- [ ] Supabase Secret Key remains backend-only.
+- [ ] Credentials are loaded from environment variables.
+- [ ] Credentials are not exposed in API responses or logs.
+- [ ] Unauthorized storage operations are rejected.
+- [ ] Sensitive profile information is not exposed in logs.
 
-## 10. API & Error Handling
+## 9. API & Error Handling
 
-- [ ] API routes follow existing project conventions.
+- [ ] Routes follow existing project conventions.
 - [ ] Request and response schemas are validated.
-- [ ] PATCH behavior is correct.
-- [ ] Invalid requests return standardized validation errors.
-- [ ] Missing profile returns the approved response.
-- [ ] Database failures are handled safely.
-- [ ] Unexpected errors return standardized responses.
-- [ ] No internal stack traces or sensitive details are exposed.
+- [ ] PATCH preserves unchanged fields.
+- [ ] Multipart photo upload works correctly.
+- [ ] Invalid requests return standardized errors.
+- [ ] Missing profile returns approved response.
+- [ ] Database and Supabase failures are handled safely.
+- [ ] Unexpected errors do not expose stack traces or secrets.
 
-## 11. Architecture & Code Quality
+## 10. Architecture & Code Quality
 
-- [ ] Router → Schema → Service → Repository architecture is followed.
-- [ ] Responsibilities are separated correctly.
-- [ ] Existing database and authentication infrastructure are reused.
+- [ ] Router → Schemas → Service → Repository architecture is followed.
+- [ ] Supabase Storage responsibilities are separated from database repository operations.
+- [ ] Existing authentication and database infrastructure are reused.
+- [ ] Registration-time profile initialization is preserved.
 - [ ] No duplicate authentication logic is introduced.
-- [ ] No duplicate notification scheduling logic is introduced.
-- [ ] Profile remains the authoritative source for user preferences.
+- [ ] No notification scheduling engine is implemented in Profile.
+- [ ] Profile remains authoritative for user preferences.
 - [ ] No unnecessary dependencies are introduced.
 - [ ] No unrelated modules or files are modified.
 
-## 12. Final Evaluation
+## 11. Final Evaluation
 
-- [ ] All applicable automated tests pass.
+- [ ] Backend automated tests pass.
 - [ ] API integration tests pass.
 - [ ] Database tests pass.
-- [ ] Security and user-isolation tests pass.
+- [ ] Supabase Storage integration tests pass.
+- [ ] Photo validation and security tests pass.
+- [ ] User-isolation tests pass.
 - [ ] Migration tests pass.
-- [ ] Notification integration tests pass.
-- [ ] All SPEC requirements have evidence of verification.
+- [ ] All applicable SPEC requirements have verification evidence.
 
 **Final Status:** PASS / FAIL / BLOCKED
 
-**Evidence:** Record test names, commands, results, and any unresolved issues.
+**Evidence:** Record test names, commands, actual results and unresolved issues.
 
-**Rule:** A requirement is PASS only when its behavior is verified. Code existence alone is not sufficient.
+**Deferred:** Shared Notification Service integration and scheduling tests.
+
+**Rule:** Mark PASS only when behavior is verified. Mark BLOCKED when a required dependency or unresolved decision prevents verification. Code existence alone is not sufficient.

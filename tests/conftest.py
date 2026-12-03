@@ -36,6 +36,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
 
     m1 = Path("migrations/001_create_users_and_profiles.sql").read_text()
     m2 = Path("migrations/002_create_auth_tokens.sql").read_text()
+    m3 = Path("migrations/003_update_profiles_and_settings.sql").read_text()
     with psycopg.connect(test_url, autocommit=True) as setup_conn:
         # Ensure test DB matches live daymark_db schema (no profiles.id).
         setup_conn.execute(
@@ -55,6 +56,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
         )
         setup_conn.execute(m1)
         setup_conn.execute(m2)
+        setup_conn.execute(m3)
 
     pool = ConnectionPool(conninfo=test_url, min_size=1, max_size=3, open=True)
     pool.wait(timeout=10)

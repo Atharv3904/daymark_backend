@@ -1,120 +1,124 @@
 # SPEC.md — Profile Backend
 
-**Project:** DayMark | **Platform:** FastAPI + PostgreSQL | **Status:** Planned
+**Project:** DayMark | **Platform:** FastAPI + PostgreSQL + Supabase Storage | **Status:** Planned
 
 ## 1. Overview
 
-Profile manages authenticated users' profile information and preferences. It is the authoritative source for profile data, timezone, appearance, and user-level reminder/notification preferences.
-
-Authentication owns identity, credentials, and sessions. Shared Notification Service owns notification permissions, scheduling, delivery, rescheduling, and cancellation.
+Profile manages authenticated users' profile information and preferences. Authentication owns identity, credentials and sessions. Supabase Storage stores profile photos. Shared Notification Service integration is deferred to a future task.
 
 ## 2. Functional Requirements
 
-### Profile
+### Profile Management
 
-- Retrieve and update approved profile fields, including name.
-- Upload, replace, retrieve, and remove profile photo.
-- Validate profile inputs and photo type/size/content.
-- Associate profile with authenticated user.
-- Avoid duplicate profile records.
+- Retrieve and update approved profile fields, including `full_name`.
+- Upload, replace and remove profile photos.
+- Use Authentication as the authoritative email source (read-only).
+- Preserve existing registration-time profile creation.
+- Prevent duplicate profiles and unauthorized access.
 
-### Timezone
+### Profile Photo Storage
 
-- Store, retrieve, and update the user's timezone.
-- Validate IANA timezone identifiers.
-- Default timezone: `Asia/Kolkata` (IST, UTC+05:30).
-- Allow users to change their timezone when supported.
-- Support accurate local dates, daily/weekly calculations, streaks, and reminders.
-- Ensure timezone changes are reflected across relevant features.
+- Use Supabase Storage with the Supabase Python SDK through FastAPI.
+- Bucket: `profile-photos`.
+- Formats: JPEG, PNG and WebP.
+- Maximum size: 5 MB.
+- Validate actual file content, MIME type and size.
+- Store images in Supabase Storage and only their storage references in PostgreSQL.
+- Use user-specific paths: `{user_id}/profile-photo.{extension}`.
+- Protect storage credentials and restrict user access.
 
-### Account & Appearance Settings
+### Timezone and Appearance
 
-- Retrieve and update supported settingsReplace IIC.
-- Support themes: `system`, `light`, `dark`.
+- Store and validate IANA timezone identifiers.
+- Default timezone: `Asia/Kolkata`.
+- Support `system`, `light` and `dark` themes.
 - Default theme: `system`.
-- Persist theme preference across sessions and synchronize with Flutter.
-- Validate settings and preserve unchanged fields.
+- Persist preferences and make them available to Flutter.
+- Follow approved timezone and DST rules.
 
-### Reminders & Notifications
+### Reminder Preferences
 
-- Retrieve and update approved notification preferences.
-- Support global notification enable/disable.
-- Support daily planning reminder enable/disable and time configuration.
-- Support other reminder types only when approved.
-- Persist preferences for the authenticated user.
-- Communicate changes to the shared Notification Service.
+- Support approved global notification and daily planning reminder preferences.
+- Persist user-specific settings.
+- Do not implement notification scheduling or delivery in Profile.
+- Defer Shared Notification Service integration.
 
-Defaults, reminder types, frequencies, timezone policy, and permission-denied behavior require approval.
-
-## 3. API
+## 3. API Endpoints
 
 All endpoints require authentication.
 
 - `GET /api/v1/profile` — Retrieve profile.
-- `PATCH /api/v1/profile` — Update approved profile fields.
+- `PATCH /api/v1/profile` — Update profile.
 - `POST /api/v1/profile/photo` — Upload/replace photo.
 - `DELETE /api/v1/profile/photo` — Remove photo.
 - `GET /api/v1/profile/settings` — Retrieve settings.
-- `PATCH /api/v1/profile/settings` — Update settings and preferences.
+- `PATCH /api/v1/profile/settings` — Update settings.
 
-Follow existing API conventions for request/response contracts.
+Follow existing API request, response and error conventions.
 
 ## 4. Database
 
-Review existing `profiles` table before changes.
+Inspect existing schema before migrations.
 
-Potential fields: `user_id`, `name`, `profile_photo_url/storage_reference`, `timezone`, `theme_preference`, `created_at`, `updated_at`.
+Potential fields:
 
-Reminder settings may use the profile table or a separate table based on approved architecture.
+- `user_id`
+- `full_name`
+- `profile_photo_url` or storage reference
+- `timezone`
+- `theme_preference`
+- Existing audit timestamps and user references.
 
-Use versioned SQL migrations, appropriate constraints, foreign keys, parameterized queries, and user-specific data ownership. Avoid duplicate profiles and unrelated schema changes.
+Use versioned SQL migrations, constraints, foreign keys and parameterized SQL. Resolve existing `profiles.email` migration drift without unnecessary duplicate email storage. Never store image bytes in PostgreSQL.
 
 ## 5. Architecture
 
 Follow:
 
-`Router → Schema → Service → Repository → PostgreSQL`
+`Router → Schemas → Service → Repository → PostgreSQL`
 
-- Router: endpoints and authentication.
-- Schema: validation and response models.
-- Service: profile, timezone, settings, theme, reminder logic and coordination.
-- Repository: database operations.
+Mandatory module structure:
 
-Reuse existing project conventions and infrastructure.
+```text
+profile/
+├── router.py
+├── schemas.py
+├── service.py
+└── repository.py
+```
 
-## 6. Security & Integration
+Use Supabase Storage integration for image operations, keeping storage responsibilities separate from PostgreSQL repository operations.
 
-- Derive user ID from `get_current_user_id`.
-- Never trust client-provided owner IDs.
-- Restrict access to the authenticated user's data.
-- Validate all inputs and uploads.
-- Avoid logging sensitive profile information.
-- Follow centralized error handling.
-- Profile owns preferences; Notification Service owns notification execution.
-- Other modules must consume Profile data instead of duplicating timezone/preferences.
-- Flutter must apply the saved theme globally.
+## 6. Environment and Security
 
-## 7. Requirements
+Backend `.env`:
 
-| ID         | Requirement                                   |
-| ---------- | --------------------------------------------- |
-| PROFILE-01 | Retrieve/update profile and name              |
-| PROFILE-02 | Upload, replace, and remove photo             |
-| PROFILE-03 | Retrieve/update validated timezone            |
-| PROFILE-04 | Retrieve/update account settings              |
-| PROFILE-05 | Support and persist System/Light/Dark theme   |
-| PROFILE-06 | Retrieve/update reminder preferences          |
-| PROFILE-07 | Configure daily planning reminder             |
-| PROFILE-08 | Persist user-specific preferences             |
-| PROFILE-09 | Coordinate changes with Notification Service  |
-| PROFILE-10 | Secure user isolation and standardized errors |
+```env
+SUPABASE_URL=your_project_url
+SUPABASE_SECRET_KEY=your_secret_key
+SUPABASE_STORAGE_BUCKET=profile-photos
+```
 
-## 8. Acceptance Criteria
+- Use the Supabase Python SDK.
+- Keep privileged credentials backend-only.
+- Never expose the Secret Key to Flutter or commit credentials.
+- Derive user ID using `get_current_user_id`.
+- Validate uploads and enforce user ownership.
+- Follow centralized exception handling.
 
-Profile operations work securely; approved fields and photos are validated; timezone and theme persist; settings/reminder preferences persist; Notification Service receives preference changes; errors are handled correctly; migrations and tests follow project conventions.
+## 7. Acceptance Criteria
 
-## 9. Implementation Rules
+- Profile retrieval and updates work.
+- Photo upload, replacement and deletion work through FastAPI and Supabase Storage.
+- PostgreSQL stores photo references.
+- Theme and timezone preferences persist.
+- Existing registration-time profile creation remains functional.
+- Database migrations preserve existing records.
+- Security, validation and error handling are tested.
+- Notification Service integration remains deferred.
 
-Read `agents.md`, relevant skills, and actual code. Perform a read-only audit first. Verify existing schema and architecture, prepare a plan, and wait for approval. Do not invent unresolved rules, introduce dependencies, or modify unrelated modules.
+## 8. Implementation Rules
 
-**Principle:** Profile owns user information and preferences. Authentication owns identity. Notification Service owns notification execution.
+Read `agents.md`, relevant skills, existing code and EVALS. Perform a read-only audit first, identify schema differences, prepare an implementation plan and wait for approval. Follow existing conventions, avoid duplicate functionality and do not invent unresolved business rules or modify unrelated modules.
+
+**Principle:** Profile owns user information and preferences. Authentication owns identity. FastAPI manages storage operations. Supabase Storage stores images. PostgreSQL stores profile data. Shared Notification Service owns notification execution.

@@ -81,6 +81,36 @@ class EmailDeliveryError(AppError):
         )
 
 
+class ProfileNotFoundError(AppError):
+    def __init__(self, message: str = "Profile not found.") -> None:
+        super().__init__(
+            status_code=status.HTTP_404_NOT_FOUND,
+            error_code="PROFILE_NOT_FOUND",
+            message=message,
+        )
+
+
+class InvalidUploadError(AppError):
+    def __init__(self, message: str = "Invalid image upload.") -> None:
+        super().__init__(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="INVALID_UPLOAD",
+            message=message,
+        )
+
+
+class StorageUnavailableError(AppError):
+    def __init__(
+        self,
+        message: str = "Profile photo storage is temporarily unavailable.",
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            error_code="STORAGE_UNAVAILABLE",
+            message=message,
+        )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error_handler(_: Request, exc: AppError) -> JSONResponse:

@@ -17,6 +17,10 @@ class Settings:
     resend_api_key: str = ""
     email_from: str = "DayMark <onboarding@resend.dev>"
     password_reset_url_base: str = "daymark://app/reset-password"
+    supabase_url: str = ""
+    supabase_secret_key: str = ""
+    supabase_storage_bucket: str = "profile-photos"
+    profile_photo_max_bytes: int = 5 * 1024 * 1024
     app_name: str = "DayMark Backend"
 
 
@@ -49,6 +53,15 @@ def load_settings() -> Settings:
                 "daymark://app/reset-password",
             ).strip()
             or "daymark://app/reset-password"
+        ),
+        supabase_url=os.getenv("SUPABASE_URL", "").strip(),
+        supabase_secret_key=os.getenv("SUPABASE_SECRET_KEY", "").strip(),
+        supabase_storage_bucket=(
+            os.getenv("SUPABASE_STORAGE_BUCKET", "profile-photos").strip()
+            or "profile-photos"
+        ),
+        profile_photo_max_bytes=int(
+            os.getenv("PROFILE_PHOTO_MAX_BYTES", str(5 * 1024 * 1024))
         ),
     )
 
