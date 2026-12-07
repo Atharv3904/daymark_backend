@@ -6,13 +6,13 @@ from psycopg import Connection
 
 from app.core.database import get_db_connection
 from app.core.security import get_current_user_id
-from app.modules.productivity.schemas import (
+from app.modules.insights.schemas import (
     HeatmapDayResponse,
     ProductivityOverviewResponse,
     StreakSummaryResponse,
     WeeklyProductivityResponse,
 )
-from app.modules.productivity.service import ProductivityService
+from app.modules.insights.service import ProductivityService
 
 router = APIRouter(prefix="/api/v1/productivity", tags=["productivity"])
 

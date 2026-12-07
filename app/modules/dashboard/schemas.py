@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.modules.productivity.schemas import (
+from app.modules.insights.schemas import (
     StreakSummaryResponse,
     WeeklyProductivityResponse,
 )

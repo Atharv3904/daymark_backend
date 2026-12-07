@@ -6,8 +6,8 @@ from psycopg import Connection, OperationalError
 from psycopg_pool import PoolTimeout
 
 from app.core.exceptions import DatabaseUnavailableError
-from app.modules.productivity.repository import ProductivityRepository
-from app.modules.productivity.schemas import (
+from app.modules.insights.repository import ProductivityRepository
+from app.modules.insights.schemas import (
     DailyProductivityPoint,
     HeatmapDayResponse,
     ProductivityOverviewResponse,

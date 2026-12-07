@@ -10,7 +10,7 @@ from app.modules.dashboard.schemas import (
     DashboardUpcomingTask,
     DashboardUserSummary,
 )
-from app.modules.productivity.service import ProductivityService
+from app.modules.insights.service import ProductivityService
 from app.modules.profile.service import ProfileService
 from app.modules.task.service import TaskService
 
