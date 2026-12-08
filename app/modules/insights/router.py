@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -82,15 +82,9 @@ def get_productivity_heatmap(
     connection: Connection = Depends(get_db_connection),
     service: ProductivityService = Depends(get_productivity_service),
 ) -> list[HeatmapDayResponse]:
-    _, _, now_local = service.resolve_timezone_and_today(
-        connection,
-        user_id=user_id,
-    )
-    resolved_end = end_date or now_local.date()
-    resolved_start = start_date or (resolved_end - timedelta(days=89))
     return service.get_heatmap(
         connection,
         user_id=user_id,
-        start_date=resolved_start,
-        end_date=resolved_end,
+        start_date=start_date,
+        end_date=end_date,
     )

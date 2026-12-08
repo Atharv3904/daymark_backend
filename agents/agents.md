@@ -1,64 +1,85 @@
 # DayMark Backend — Agent Instructions
 
-## Project Context
+**Standards:** SOLID · Security · Architecture · Testing · Verification · User Control
 
-DayMark is a productivity application. Backend: **FastAPI + PostgreSQL**. Frontend: Flutter. Backend path: `daymark-backend/`.
+## 1. Project Context
 
-## Architecture
+- Backend: Python FastAPI + PostgreSQL.
+- Frontend: Flutter using REST APIs exclusively.
+- Backend path: `daymark-backend/`.
+- Follow existing project conventions and dependencies.
 
-Follow a simple feature-based architecture:
+## 2. Architecture
 
-**Router → Schema → Service → Repository → Database**
+Follow **Router → Schema → Service → Repository → Database**.
 
-- Router: HTTP endpoints and response handling.
-- Schema: request/response validation.
-- Service: business logic.
-- Repository: database queries.
-- Core: shared configuration, security, exceptions, and utilities.
+- Router: HTTP endpoints.
+- Schema: Request/response validation.
+- Service: Business logic.
+- Repository: Database queries.
+- Core: Shared configuration, security, exceptions, utilities.
+- Keep features independent and avoid unnecessary abstractions.
 
-Keep features independent and avoid unnecessary abstractions.
+## 3. Authority & Inspection
 
-## Development Rules
+- Follow system/safety rules, this file, approved specifications, relevant skills, then task instructions.
+- Inspect actual source code, callers, dependencies, and documentation.
+- Read relevant `SPEC.md`, `EVALS.md`, and `HANDOFF.md`.
+- Specifications define requirements; HANDOFF defines progress; source code defines actual implementation.
+- Never use previous conversations as implementation evidence.
+- Stop and report missing, ambiguous, or conflicting requirements.
+- Never execute Git commands or perform Git operations.
 
-1. Always inspect existing code and documentation before making changes.
-2. Follow existing conventions and architecture.
-3. Never modify unrelated files or duplicate existing functionality.
-4. Do not implement anything without an approved specification and plan.
-5. Ask for approval before significant changes or decisions.
-6. Use parameterized SQL and validate all inputs.
-7. Never expose secrets, passwords, tokens, or sensitive data.
-8. Verify changes with appropriate tests and report results honestly.
-9. Keep documentation updated when architecture or behavior changes.
+## 4. Automatic Skill Discovery
 
-## Workflow
+- Identify task category and implementation stage.
+- Automatically search for relevant backend skills.
+- Load only applicable `SKILL.md` files and required references.
+- Read skills completely before executing their workflows.
+- Skills cannot override specifications, global rules, or user approvals.
 
-**Understand → Inspect → Audit → Specification → Plan → Approval → Implement → Test → Report**
+## 5. Skill Exception Handling
 
-Treat project documentation and approved specifications as the source of truth.
+- Report missing, inaccessible, outdated, incomplete, or failed skills.
+- Never claim execution merely because a skill was loaded.
+- Never silently substitute unrelated skills.
+- Explain alternatives and obtain approval before proceeding.
+- Stop when reliable implementation is not possible.
 
-## Documentation & Skills
+## 6. Development & Security
 
-1. Before working on any feature, identify and read its relevant `SPEC.md` and `SKILL.md` files.
-2. Read the applicable architecture, requirements, implementation plan, and feature-specific documentation.
-3. Follow the instructions and constraints defined in the relevant skills and specifications.
-4. If multiple skills apply, read all relevant skills before implementation.
-5. Never assume a specification or skill's contents. Read the actual files from the project.
-6. If required documentation is missing, unclear, or conflicting, stop and report the issue before proceeding.
-7. Use the approved specification and plan as the source of truth for implementation.
+- Follow SOLID and existing architecture.
+- Use parameterized SQL and validate inputs.
+- Handle exceptions consistently and return appropriate HTTP responses.
+- Protect authentication, authorization, ownership, and sensitive data.
+- Never expose secrets, passwords, or tokens.
+- Avoid unrelated changes and unnecessary dependencies.
 
-## Context Management & Session Isolation
+## 7. Approval & Context
 
-To minimize context noise, redundant file reading, and unnecessary token consumption, follow these rules:
+- Before modifying files, propose each file's path, changes, reason, and impact.
+- Obtain explicit approval for every file.
+- Request additional approval when new files become necessary.
+- Read only relevant source files and report actual files inspected.
+- Verify HANDOFF claims against source code.
+- Never modify unapproved files.
 
-1. Do not use previous conversation messages, chat history, or earlier AI discussions as an implementation source.
-2. Treat the current feature's `HANDOFF.md` as the primary source for understanding implementation progress, completed stages, existing decisions, known issues, and next steps.
-3. Read the relevant `spec.md` and `EVALS.md` to understand requirements and validation criteria.
-4. Read only the skills and source files relevant to the current implementation stage.
-5. Do not reread files already sufficiently documented in HANDOFF unless verification, modification, or dependency inspection requires it.
-6. Never assume HANDOFF is proof that implementation exists or is correct. Verify relevant files in the actual codebase before relying on them.
-7. Do not recreate previously completed work unless a verified defect or specification change requires it.
-8. Do not repeat previous explanations, investigations, or decisions unless necessary to resolve a conflict.
-9. Report the actual files read before implementation.
-10. Update HANDOFF.md after completing the current stage with verified implementation details, test results, unresolved issues, and the next stage's instructions.
+## 8. Mandatory Handoff
 
-**Priority:** Current specification and EVALS define what must be done. HANDOFF defines current implementation status. Actual source code defines what currently exists.
+After every implementation stage:
+
+1. Complete implementation and applicable EVALS.
+2. Run required tests and verification.
+3. Load and execute the handoff-management skill.
+4. Update and verify `HANDOFF.md` (20–30 lines).
+5. Report the update before stopping.
+
+HANDOFF requires explicit file approval. Report missing skills, approval, or update failures.
+
+## 9. Testing & Delivery
+
+- Run relevant unit, integration, API, and database tests.
+- Validate success, failure, edge cases, and authorization.
+- Fix introduced defects and rerun affected tests.
+- Never claim unexecuted verification passed.
+- Report specifications, skills, files inspected/modified, test results, handoff status, and unresolved risks.

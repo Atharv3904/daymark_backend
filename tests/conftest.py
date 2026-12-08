@@ -39,6 +39,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
     m3 = Path("migrations/003_update_profiles_and_settings.sql").read_text()
     m4 = Path("migrations/004_create_tasks_and_categories.sql").read_text()
     m5 = Path("migrations/005_create_manual_day_completions.sql").read_text()
+    m6 = Path("migrations/006_add_productivity_indexes.sql").read_text()
     with psycopg.connect(test_url, autocommit=True) as setup_conn:
         # Ensure test DB matches live daymark_db schema (no profiles.id).
         setup_conn.execute(
@@ -61,6 +62,7 @@ def test_pool() -> Generator[ConnectionPool, None, None]:
         setup_conn.execute(m3)
         setup_conn.execute(m4)
         setup_conn.execute(m5)
+        setup_conn.execute(m6)
 
     pool = ConnectionPool(conninfo=test_url, min_size=1, max_size=3, open=True)
     pool.wait(timeout=10)

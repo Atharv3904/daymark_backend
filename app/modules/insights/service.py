@@ -2,10 +2,11 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from fastapi import status
 from psycopg import Connection, OperationalError
 from psycopg_pool import PoolTimeout
 
-from app.core.exceptions import DatabaseUnavailableError
+from app.core.exceptions import AppError, DatabaseUnavailableError
 from app.modules.insights.repository import ProductivityRepository
 from app.modules.insights.schemas import (
     DailyProductivityPoint,
@@ -59,9 +60,16 @@ class ProductivityService:
         return round((completed / eligible) * 100)
 
     @staticmethod
-    def is_productive_day(*, completed: int, eligible: int) -> bool:
+    def is_productive_day(
+        *,
+        completed: int,
+        eligible: int,
+        has_manual_completion: bool = False,
+    ) -> bool:
         if eligible <= 0:
             return False
+        if has_manual_completion:
+            return True
         return completed * 100 >= eligible * 80
 
     def compute_streaks(
@@ -69,11 +77,13 @@ class ProductivityService:
         aggregates: list[tuple[date, int, int]],
         *,
         current_local_date: date,
+        manual_dates: set[date] | None = None,
     ) -> StreakSummaryResponse:
         longest_streak = 0
         total_productive_days = 0
         running = 0
         past_running = 0
+        manual_set = manual_dates or set()
 
         for day, eligible, completed in aggregates:
             if day > current_local_date or eligible <= 0:
@@ -82,6 +92,7 @@ class ProductivityService:
             productive = self.is_productive_day(
                 completed=completed,
                 eligible=eligible,
+                has_manual_completion=(day in manual_set),
             )
             if productive:
                 total_productive_days += 1
@@ -108,6 +119,7 @@ class ProductivityService:
         aggregates: list[tuple[date, int, int]],
         *,
         selected_date: date,
+        manual_dates: set[date] | None = None,
     ) -> WeeklyProductivityResponse:
         week_start = selected_date - timedelta(days=selected_date.weekday())
         week_end = week_start + timedelta(days=6)
@@ -115,6 +127,7 @@ class ProductivityService:
         prev_week_end = week_start - timedelta(days=1)
 
         by_day = {day: (eligible, completed) for day, eligible, completed in aggregates}
+        manual_set = manual_dates or set()
 
         days: list[DailyProductivityPoint] = []
         week_eligible = 0
@@ -142,6 +155,7 @@ class ProductivityService:
                     is_productive=self.is_productive_day(
                         completed=completed,
                         eligible=eligible,
+                        has_manual_completion=(current_day in manual_set),
                     ),
                 )
             )
@@ -205,10 +219,20 @@ class ProductivityService:
                 start_date=prev_week_start,
                 end_date=week_end,
             )
+            manual_dates = self._repository.get_manual_completion_dates(
+                connection,
+                user_id=user_id,
+                start_date=week_start,
+                end_date=week_end,
+            )
         except (PoolTimeout, OperationalError) as exc:
             raise DatabaseUnavailableError() from exc
 
-        return self.build_weekly_summary(aggregates, selected_date=target_date)
+        return self.build_weekly_summary(
+            aggregates,
+            selected_date=target_date,
+            manual_dates=manual_dates,
+        )
 
     def get_streaks(
         self,
@@ -227,12 +251,18 @@ class ProductivityService:
                 user_id=user_id,
                 end_date=current_local_date,
             )
+            manual_dates = self._repository.get_manual_completion_dates(
+                connection,
+                user_id=user_id,
+                end_date=current_local_date,
+            )
         except (PoolTimeout, OperationalError) as exc:
             raise DatabaseUnavailableError() from exc
 
         return self.compute_streaks(
             aggregates,
             current_local_date=current_local_date,
+            manual_dates=manual_dates,
         )
 
     def get_overview(
@@ -254,6 +284,10 @@ class ProductivityService:
                 connection,
                 user_id=user_id,
             )
+            manual_dates = self._repository.get_manual_completion_dates(
+                connection,
+                user_id=user_id,
+            )
         except (PoolTimeout, OperationalError) as exc:
             raise DatabaseUnavailableError() from exc
 
@@ -263,7 +297,11 @@ class ProductivityService:
             completed=daily_completed,
             eligible=daily_eligible,
         )
-        weekly = self.build_weekly_summary(aggregates, selected_date=target_date)
+        weekly = self.build_weekly_summary(
+            aggregates,
+            selected_date=target_date,
+            manual_dates=manual_dates,
+        )
 
         month_eligible = 0
         month_completed = 0
@@ -278,6 +316,7 @@ class ProductivityService:
         streaks = self.compute_streaks(
             aggregates,
             current_local_date=current_local_date,
+            manual_dates=manual_dates,
         )
 
         return ProductivityOverviewResponse(
@@ -296,15 +335,39 @@ class ProductivityService:
         connection: Connection,
         *,
         user_id: UUID,
-        start_date: date,
-        end_date: date,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> list[HeatmapDayResponse]:
+        if start_date is None or end_date is None:
+            _, _, now_local = self.resolve_timezone_and_today(
+                connection,
+                user_id=user_id,
+            )
+            resolved_end = end_date or now_local.date()
+            resolved_start = start_date or (resolved_end - timedelta(days=89))
+        else:
+            resolved_start = start_date
+            resolved_end = end_date
+
+        if resolved_start > resolved_end:
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                error_code="PRODUCTIVITY_INVALID_DATE_RANGE",
+                message="start_date cannot be after end_date.",
+            )
+
         try:
             aggregates = self._repository.get_daily_aggregates(
                 connection,
                 user_id=user_id,
-                start_date=start_date,
-                end_date=end_date,
+                start_date=resolved_start,
+                end_date=resolved_end,
+            )
+            manual_dates = self._repository.get_manual_completion_dates(
+                connection,
+                user_id=user_id,
+                start_date=resolved_start,
+                end_date=resolved_end,
             )
         except (PoolTimeout, OperationalError) as exc:
             raise DatabaseUnavailableError() from exc
@@ -325,6 +388,7 @@ class ProductivityService:
                 is_productive=self.is_productive_day(
                     completed=completed,
                     eligible=eligible,
+                    has_manual_completion=(day in manual_dates),
                 ),
             )
             for day, eligible, completed in aggregates

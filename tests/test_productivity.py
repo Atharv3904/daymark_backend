@@ -40,6 +40,7 @@ def test_productivity_requires_authentication(client: TestClient) -> None:
     assert client.get("/api/v1/productivity/overview").status_code == 401
     assert client.get("/api/v1/productivity/weekly").status_code == 401
     assert client.get("/api/v1/productivity/streaks").status_code == 401
+    assert client.get("/api/v1/productivity/heatmap").status_code == 401
 
 
 def test_productivity_rules_threshold_empty_days_and_reopen(
@@ -97,3 +98,117 @@ def test_productivity_rules_threshold_empty_days_and_reopen(
     assert days[6]["day_label"] == "Sun"
     empty_days = [d for d in days if d["eligible_tasks"] == 0]
     assert all(d["completion_percentage"] is None for d in empty_days)
+
+
+def test_productivity_overview_heatmap_validation_and_empty_history(
+    client: TestClient,
+) -> None:
+    headers = _register_user(client, "prod-api@example.com")
+
+    # Empty history returns valid 200 responses
+    overview = client.get("/api/v1/productivity/overview", headers=headers)
+    assert overview.status_code == 200
+    body = overview.json()
+    assert body["daily_eligible_tasks"] == 0
+    assert body["daily_completed_tasks"] == 0
+    assert body["daily_completion_percentage"] == 0
+    assert body["weekly_score"] == 0
+    assert body["monthly_score"] == 0
+    assert body["streaks"] == {
+        "current_streak": 0,
+        "longest_streak": 0,
+        "total_productive_days": 0,
+    }
+
+    heatmap_empty = client.get("/api/v1/productivity/heatmap", headers=headers)
+    assert heatmap_empty.status_code == 200
+    assert heatmap_empty.json() == []
+
+    # Invalid query params return 422
+    assert (
+        client.get("/api/v1/productivity/overview?date=not-a-date", headers=headers).status_code
+        == 422
+    )
+    bad_range = client.get(
+        "/api/v1/productivity/heatmap?start_date=2026-12-10&end_date=2026-12-01",
+        headers=headers,
+    )
+    assert bad_range.status_code == 422
+    assert bad_range.json()["error_code"] == "PRODUCTIVITY_INVALID_DATE_RANGE"
+
+
+def test_productivity_user_isolation_and_calendar_dashboard_consistency(
+    client: TestClient,
+) -> None:
+    headers_a = _register_user(client, "prod-iso-a@example.com")
+    headers_b = _register_user(client, "prod-iso-b@example.com")
+
+    overview_init = client.get("/api/v1/productivity/overview", headers=headers_a)
+    assert overview_init.status_code == 200
+    today = date.fromisoformat(overview_init.json()["date"])
+    yesterday = (today - timedelta(days=1)).isoformat()
+
+    # User A has 1 of 2 completed yesterday (50% -> not productive automatically)
+    _create_task(client, headers_a, title="A1", due_date=yesterday, status="completed")
+    _create_task(client, headers_a, title="A2", due_date=yesterday, status="pending")
+
+    # Calendar manual completion marks yesterday productive across Productivity & Dashboard
+    manual_put = client.put(
+        f"/api/v1/calendar/days/{yesterday}/manual-completion",
+        headers=headers_a,
+    )
+    assert manual_put.status_code == 200
+    assert manual_put.json()["status"] == "completed"
+
+    overview_a = client.get(
+        f"/api/v1/productivity/overview?date={yesterday}",
+        headers=headers_a,
+    )
+    dashboard_a = client.get(
+        f"/api/v1/dashboard?date={yesterday}",
+        headers=headers_a,
+    )
+    heatmap_a = client.get(
+        f"/api/v1/productivity/heatmap?start_date={yesterday}&end_date={today.isoformat()}",
+        headers=headers_a,
+    )
+    assert overview_a.status_code == 200
+    assert dashboard_a.status_code == 200
+    assert heatmap_a.status_code == 200
+
+    ov_json = overview_a.json()
+    db_json = dashboard_a.json()
+    assert ov_json["daily_completion_percentage"] == 50
+    assert ov_json["weekly_score"] == db_json["weekly_summary"]["completion_percentage"]
+    assert ov_json["streaks"] == db_json["streaks"]
+    assert ov_json["streaks"]["total_productive_days"] == 1
+    assert heatmap_a.json() == [
+        {
+            "date": yesterday,
+            "eligible_tasks": 2,
+            "completed_tasks": 1,
+            "completion_percentage": 50,
+            "is_productive": True,
+        }
+    ]
+
+    # User B remains completely isolated
+    overview_b = client.get(
+        f"/api/v1/productivity/overview?date={yesterday}",
+        headers=headers_b,
+    )
+    assert overview_b.status_code == 200
+    assert overview_b.json()["daily_eligible_tasks"] == 0
+    assert overview_b.json()["streaks"]["total_productive_days"] == 0
+
+    # Undo manual completion reverts Productivity & Dashboard
+    assert (
+        client.delete(
+            f"/api/v1/calendar/days/{yesterday}/manual-completion",
+            headers=headers_a,
+        ).status_code
+        == 200
+    )
+    streaks_after_undo = client.get("/api/v1/productivity/streaks", headers=headers_a)
+    assert streaks_after_undo.status_code == 200
+    assert streaks_after_undo.json()["total_productive_days"] == 0

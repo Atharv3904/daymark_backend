@@ -65,3 +65,33 @@ class ProductivityRepository:
                 (row[0], int(row[1]), int(row[2]))
                 for row in cursor.fetchall()
             ]
+
+    def get_manual_completion_dates(
+        self,
+        connection: Connection,
+        *,
+        user_id: UUID,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> set[date]:
+        """Returns distinct local_date values manually completed by the user."""
+        conditions = ["user_id = %s"]
+        params: list[object] = [user_id]
+        if start_date is not None:
+            conditions.append("local_date >= %s")
+            params.append(start_date)
+        if end_date is not None:
+            conditions.append("local_date <= %s")
+            params.append(end_date)
+
+        where_clause = " AND ".join(conditions)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT local_date
+                FROM manual_day_completions
+                WHERE {where_clause}
+                """,
+                params,
+            )
+            return {row[0] for row in cursor.fetchall()}
