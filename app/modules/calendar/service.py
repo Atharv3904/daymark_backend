@@ -13,6 +13,7 @@ from app.modules.calendar.schemas import (
     CalendarDayStatus,
     CalendarDaySummaryResponse,
     CalendarMonthResponse,
+    CalendarSectionError,
     CalendarWeekResponse,
     CompletionSource,
 )
@@ -143,37 +144,62 @@ class CalendarService:
         current_local_time = now_local.time()
         resolved_date = target_date or current_local_date
 
-        summaries = self._build_day_summaries(
-            connection,
-            user_id=user_id,
-            start_date=resolved_date,
-            end_date=resolved_date,
-            current_local_date=current_local_date,
-            current_local_time=current_local_time,
-        )
-        summary = summaries[0]
+        summary: CalendarDaySummaryResponse | None = None
+        manual_completion_at = None
+        history_error: CalendarSectionError | None = None
+        tasks_error: CalendarSectionError | None = None
 
         try:
+            summaries = self._build_day_summaries(
+                connection,
+                user_id=user_id,
+                start_date=resolved_date,
+                end_date=resolved_date,
+                current_local_date=current_local_date,
+                current_local_time=current_local_time,
+            )
+            summary = summaries[0]
             manual_completion_at = self._repository.get_manual_completion_at(
                 connection,
                 user_id=user_id,
                 local_date=resolved_date,
             )
-        except (PoolTimeout, OperationalError) as exc:
-            raise DatabaseUnavailableError() from exc
+        except (DatabaseUnavailableError, PoolTimeout, OperationalError):
+            summary = None
+            manual_completion_at = None
+            history_error = CalendarSectionError(
+                code="CALENDAR_HISTORY_UNAVAILABLE",
+                message="Unable to load day summary and history right now. Please try again.",
+            )
 
-        tasks = self._task_service.list_tasks(
-            connection,
-            user_id=user_id,
-            due_date_filter=resolved_date,
-        )
+        try:
+            tasks = self._task_service.list_tasks(
+                connection,
+                user_id=user_id,
+                due_date_filter=resolved_date,
+            )
+        except (DatabaseUnavailableError, PoolTimeout, OperationalError):
+            tasks = []
+            tasks_error = CalendarSectionError(
+                code="CALENDAR_TASKS_UNAVAILABLE",
+                message="Unable to load scheduled tasks for this date right now. Please try again.",
+            )
+
+        if history_error is not None and tasks_error is not None:
+            raise DatabaseUnavailableError()
 
         return CalendarDayDetailResponse(
             summary=summary,
             timezone=tz_name,
             current_local_date=current_local_date,
             tasks=tasks,
-            manual_completion_at=manual_completion_at if summary.is_manually_completed else None,
+            manual_completion_at=(
+                manual_completion_at
+                if summary is not None and summary.is_manually_completed
+                else None
+            ),
+            history_error=history_error,
+            tasks_error=tasks_error,
         )
 
     def mark_day_completed(

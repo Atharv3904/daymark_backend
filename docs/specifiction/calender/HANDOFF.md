@@ -126,3 +126,38 @@
   - Full backend suite (`PYTHONPATH=. .venv/bin/pytest -v`): **28/28 passed**.
 - **Remaining Gaps:**
   - None for Calendar backend or Flutter frontend.
+
+---
+
+### Performance Test 1: Calendar Feature Verification — COMPLETED
+
+- **Verification Results (Backend):**
+  - Calendar backend tests (`tests/test_calendar.py`): **4 passed, 0 failed**.
+  - Full backend test suite (`PYTHONPATH=. .venv/bin/pytest -v`): **41 passed, 0 failed**.
+  - Existing Starlette deprecation warning concerning `httpx` / `httpx2`.
+- **Scope & State:** No files modified, created, or deleted during verification.
+
+---
+
+### Calendar Module QA, Bug Fixing & Test Coverage (Stages 5–7) — COMPLETED
+
+- **Files Modified (Backend):**
+  - `tests/test_calendar.py`: Added `test_calendar_task_lifecycle_reopen_due_date_move_and_soft_delete` and `test_calendar_validation_boundaries_and_counts` (reopen, `due_date` move, soft-delete, `422` validation, leap-year/month/week boundaries, current-day `overdue_tasks`, and cancelled exclusion).
+- **Verification Results:**
+  - `PYTHONPATH=. .venv/bin/pytest -v tests/test_calendar.py`: **6 passed, 0 failed**.
+  - `PYTHONPATH=. .venv/bin/pytest -v`: **43 passed, 0 failed** (1 pre-existing `StarletteDeprecationWarning` in `fastapi/testclient.py:1`).
+- **Unresolved Limitation:** `GET /api/v1/calendar/day` (`CalendarDayDetailResponse`) returns summary/history and tasks in a single payload; no API contract change was made.
+
+---
+
+### Calendar API Contract Resolution (Partial Failures & `completion_source`) — COMPLETED
+
+- **Files Modified (Backend):**
+  - `docs/specifiction/calender/spec.md`: Documented canonical `completion_source` values (`manual`, `automatic`, `none`).
+  - `app/modules/calendar/schemas.py`: Added `CalendarSectionError(code, message)` and updated `CalendarDayDetailResponse` with nullable `summary`, default-empty `tasks`, `history_error`, and `tasks_error`.
+  - `app/modules/calendar/service.py`: Isolated history (`_build_day_summaries` + `get_manual_completion_at`) and task (`_task_service.list_tasks`) DB failures into `CALENDAR_HISTORY_UNAVAILABLE` / `CALENDAR_TASKS_UNAVAILABLE`, raising `DatabaseUnavailableError` (`503`) if both or timezone lookup fail, while propagating `AppError`/unexpected non-DB exceptions cleanly.
+  - `tests/test_calendar.py`: Added `test_calendar_day_partial_failures_and_error_isolation` (full success, history-only failure `200`, tasks-only failure `200`, both failing `503`, `AppError` propagation `400`).
+- **Verification Results:**
+  - `PYTHONPATH=. .venv/bin/pytest -v tests/test_calendar.py`: **7 passed, 0 failed**.
+  - `PYTHONPATH=. .venv/bin/pytest -v`: **44 passed, 0 failed** (1 pre-existing `StarletteDeprecationWarning` in `fastapi/testclient.py:1`).
+- **Remaining Limitation:** `GET /api/v1/calendar/day` remains a single endpoint with additive `history_error`/`tasks_error` fields rather than separate endpoints; no database migrations were added.

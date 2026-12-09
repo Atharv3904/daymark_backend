@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.modules.task.schemas import TaskResponse
 
@@ -44,9 +44,16 @@ class CalendarWeekResponse(BaseModel):
     days: list[CalendarDaySummaryResponse]
 
 
+class CalendarSectionError(BaseModel):
+    code: str
+    message: str
+
+
 class CalendarDayDetailResponse(BaseModel):
-    summary: CalendarDaySummaryResponse
+    summary: CalendarDaySummaryResponse | None = None
     timezone: str
     current_local_date: date
-    tasks: list[TaskResponse]
+    tasks: list[TaskResponse] = Field(default_factory=list)
     manual_completion_at: datetime | None = None
+    history_error: CalendarSectionError | None = None
+    tasks_error: CalendarSectionError | None = None

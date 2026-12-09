@@ -50,7 +50,7 @@ Use a consistent daily-summary contract:
 - `total_tasks`
 - `completed_tasks`
 - `manual_completion`
-- `completion_source`
+- `completion_source` (`manual`, `automatic`, or `none`)
 
 Inspect existing API conventions and validate contracts before implementation.
 

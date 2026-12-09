@@ -2,7 +2,12 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
+import pytest
 from fastapi.testclient import TestClient
+
+from app.core.exceptions import AppError, DatabaseUnavailableError
+from app.modules.insights.repository import ProductivityRepository
+from app.modules.task.service import TaskService
 
 
 def _register_user(client: TestClient, email: str) -> dict[str, str]:
@@ -314,3 +319,242 @@ def test_calendar_user_isolation_and_profile_timezone(client: TestClient) -> Non
     assert user_b_day_a.json()["summary"]["total_tasks"] == 0
     assert user_b_day_a.json()["summary"]["is_manually_completed"] is False
     assert user_b_day_a.json()["tasks"] == []
+
+
+def test_calendar_task_lifecycle_reopen_due_date_move_and_soft_delete(
+    client: TestClient,
+) -> None:
+    headers = _register_user(client, "lifecycle@example.com")
+    current_local_date = date.fromisoformat(
+        client.get("/api/v1/calendar/day", headers=headers).json()["current_local_date"]
+    )
+    yesterday = current_local_date - timedelta(days=1)
+    tomorrow = current_local_date + timedelta(days=1)
+
+    task_id = _create_task(
+        client,
+        headers,
+        title="Lifecycle task",
+        due_date=yesterday.isoformat(),
+        status="completed",
+    )
+    day_completed = client.get(
+        f"/api/v1/calendar/day?date={yesterday.isoformat()}",
+        headers=headers,
+    )
+    assert day_completed.status_code == 200
+    assert day_completed.json()["summary"]["status"] == "completed"
+    assert day_completed.json()["summary"]["completion_source"] == "automatic"
+    assert day_completed.json()["summary"]["completion_percentage"] == 100
+
+    # Reopen completed task -> past day becomes missed (0%)
+    reopen = client.patch(
+        f"/api/v1/tasks/{task_id}",
+        json={"status": "pending"},
+        headers=headers,
+    )
+    assert reopen.status_code == 200
+    day_reopened = client.get(
+        f"/api/v1/calendar/day?date={yesterday.isoformat()}",
+        headers=headers,
+    )
+    assert day_reopened.status_code == 200
+    assert day_reopened.json()["summary"]["status"] == "missed"
+    assert day_reopened.json()["summary"]["completion_percentage"] == 0
+    assert day_reopened.json()["summary"]["pending_tasks"] == 1
+    assert day_reopened.json()["summary"]["overdue_tasks"] == 1
+
+    # Move due_date from yesterday -> tomorrow
+    move = client.patch(
+        f"/api/v1/tasks/{task_id}",
+        json={"due_date": tomorrow.isoformat()},
+        headers=headers,
+    )
+    assert move.status_code == 200
+    old_day = client.get(
+        f"/api/v1/calendar/day?date={yesterday.isoformat()}",
+        headers=headers,
+    )
+    new_day = client.get(
+        f"/api/v1/calendar/day?date={tomorrow.isoformat()}",
+        headers=headers,
+    )
+    assert old_day.json()["summary"]["status"] == "no_scheduled_tasks"
+    assert old_day.json()["tasks"] == []
+    assert new_day.json()["summary"]["status"] == "pending"
+    assert new_day.json()["summary"]["total_tasks"] == 1
+    assert new_day.json()["summary"]["overdue_tasks"] == 0
+    assert len(new_day.json()["tasks"]) == 1
+
+    # Soft delete -> tomorrow returns to no_scheduled_tasks
+    deleted = client.delete(f"/api/v1/tasks/{task_id}", headers=headers)
+    assert deleted.status_code == 204
+    after_delete = client.get(
+        f"/api/v1/calendar/day?date={tomorrow.isoformat()}",
+        headers=headers,
+    )
+    assert after_delete.json()["summary"]["status"] == "no_scheduled_tasks"
+    assert after_delete.json()["summary"]["total_tasks"] == 0
+    assert after_delete.json()["tasks"] == []
+
+
+def test_calendar_validation_boundaries_and_counts(client: TestClient) -> None:
+    headers = _register_user(client, "bounds@example.com")
+
+    # 422 validation checks
+    assert client.get("/api/v1/calendar/month?year=1969&month=1", headers=headers).status_code == 422
+    assert client.get("/api/v1/calendar/month?year=2101&month=1", headers=headers).status_code == 422
+    assert client.get("/api/v1/calendar/month?year=2026&month=0", headers=headers).status_code == 422
+    assert client.get("/api/v1/calendar/month?year=2026&month=13", headers=headers).status_code == 422
+    assert client.get("/api/v1/calendar/month?year=2026", headers=headers).status_code == 422
+    assert client.get("/api/v1/calendar/week?date=not-a-date", headers=headers).status_code == 422
+    assert client.get("/api/v1/calendar/day?date=not-a-date", headers=headers).status_code == 422
+    assert client.put("/api/v1/calendar/days/not-a-date/manual-completion", headers=headers).status_code == 422
+    assert client.delete("/api/v1/calendar/days/not-a-date/manual-completion", headers=headers).status_code == 422
+
+    # Month-length boundaries: leap Feb (29), non-leap Feb (28), Dec (31)
+    assert len(client.get("/api/v1/calendar/month?year=2024&month=2", headers=headers).json()["days"]) == 29
+    assert len(client.get("/api/v1/calendar/month?year=2026&month=2", headers=headers).json()["days"]) == 28
+    assert len(client.get("/api/v1/calendar/month?year=2026&month=12", headers=headers).json()["days"]) == 31
+
+    # Week boundaries when anchored on Monday vs Sunday
+    mon_week = client.get("/api/v1/calendar/week?date=2026-12-07", headers=headers).json()
+    sun_week = client.get("/api/v1/calendar/week?date=2026-12-13", headers=headers).json()
+    assert mon_week["week_start"] == "2026-12-07"
+    assert mon_week["week_end"] == "2026-12-13"
+    assert sun_week["week_start"] == "2026-12-07"
+    assert sun_week["week_end"] == "2026-12-13"
+
+    # Current-day overdue_tasks (end_time < current_local_time) vs cancelled exclusion
+    tz_res = client.patch(
+        "/api/v1/profile/settings",
+        json={"timezone": "Asia/Kolkata"},
+        headers=headers,
+    )
+    assert tz_res.status_code == 200
+    now_ist = datetime.now(UTC).astimezone(ZoneInfo("Asia/Kolkata"))
+    today_ist = now_ist.date()
+
+    # Only test time-based overdue when current local time is after 00:05
+    if now_ist.hour > 0 or now_ist.minute >= 5:
+        overdue_res = client.post(
+            "/api/v1/tasks",
+            json={
+                "title": "Overdue today",
+                "due_date": today_ist.isoformat(),
+                "end_time": "00:01:00",
+            },
+            headers=headers,
+        )
+        assert overdue_res.status_code == 201
+        _create_task(
+            client,
+            headers,
+            title="Cancelled today",
+            due_date=today_ist.isoformat(),
+            status="cancelled",
+        )
+        day_counts = client.get(
+            f"/api/v1/calendar/day?date={today_ist.isoformat()}",
+            headers=headers,
+        ).json()["summary"]
+        assert day_counts["total_tasks"] == 1
+        assert day_counts["completed_tasks"] == 0
+        assert day_counts["pending_tasks"] == 1
+        assert day_counts["overdue_tasks"] == 1
+
+
+def test_calendar_day_partial_failures_and_error_isolation(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = _register_user(client, "partial_err@example.com")
+    today_str = client.get("/api/v1/calendar/day", headers=headers).json()[
+        "current_local_date"
+    ]
+    _create_task(
+        client,
+        headers,
+        title="Visible when history fails",
+        due_date=today_str,
+        status="pending",
+    )
+
+    # Normal success has summary != None and both errors == None
+    ok_res = client.get(f"/api/v1/calendar/day?date={today_str}", headers=headers)
+    assert ok_res.status_code == 200
+    ok_body = ok_res.json()
+    assert ok_body["summary"] is not None
+    assert ok_body["history_error"] is None
+    assert ok_body["tasks_error"] is None
+    assert len(ok_body["tasks"]) == 1
+
+    # 1) History fails, tasks succeed -> 200 partial failure
+    def _fail_aggregates(*args: object, **kwargs: object) -> object:
+        raise psycopg.OperationalError("simulated history db failure")
+
+    monkeypatch.setattr(
+        ProductivityRepository,
+        "get_daily_aggregates",
+        _fail_aggregates,
+    )
+    hist_fail_res = client.get(
+        f"/api/v1/calendar/day?date={today_str}",
+        headers=headers,
+    )
+    assert hist_fail_res.status_code == 200
+    hist_fail_body = hist_fail_res.json()
+    assert hist_fail_body["summary"] is None
+    assert hist_fail_body["manual_completion_at"] is None
+    assert hist_fail_body["history_error"] == {
+        "code": "CALENDAR_HISTORY_UNAVAILABLE",
+        "message": "Unable to load day summary and history right now. Please try again.",
+    }
+    assert hist_fail_body["tasks_error"] is None
+    assert len(hist_fail_body["tasks"]) == 1
+    assert hist_fail_body["tasks"][0]["title"] == "Visible when history fails"
+
+    # 2) Both history and tasks fail -> 503
+    def _fail_tasks(*args: object, **kwargs: object) -> object:
+        raise DatabaseUnavailableError()
+
+    monkeypatch.setattr(TaskService, "list_tasks", _fail_tasks)
+    both_fail_res = client.get(
+        f"/api/v1/calendar/day?date={today_str}",
+        headers=headers,
+    )
+    assert both_fail_res.status_code == 503
+
+    # 3) Tasks fail, history succeeds -> 200 partial failure
+    monkeypatch.undo()
+    monkeypatch.setattr(TaskService, "list_tasks", _fail_tasks)
+    tasks_fail_res = client.get(
+        f"/api/v1/calendar/day?date={today_str}",
+        headers=headers,
+    )
+    assert tasks_fail_res.status_code == 200
+    tasks_fail_body = tasks_fail_res.json()
+    assert tasks_fail_body["summary"] is not None
+    assert tasks_fail_body["summary"]["total_tasks"] == 1
+    assert tasks_fail_body["history_error"] is None
+    assert tasks_fail_body["tasks"] == []
+    assert tasks_fail_body["tasks_error"] == {
+        "code": "CALENDAR_TASKS_UNAVAILABLE",
+        "message": "Unable to load scheduled tasks for this date right now. Please try again.",
+    }
+
+    # 4) Unexpected AppError propagates cleanly without being masked as partial failure
+    def _unexpected_app_error(*args: object, **kwargs: object) -> object:
+        raise AppError(
+            status_code=400,
+            error_code="UNEXPECTED_CALENDAR_ERR",
+            message="Bad calendar state.",
+        )
+
+    monkeypatch.setattr(TaskService, "list_tasks", _unexpected_app_error)
+    app_err_res = client.get(
+        f"/api/v1/calendar/day?date={today_str}",
+        headers=headers,
+    )
+    assert app_err_res.status_code == 400
+    assert app_err_res.json()["error_code"] == "UNEXPECTED_CALENDAR_ERR"
