@@ -23,9 +23,12 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
+from app.core.storage import StorageService, SupabaseStorageService
 from app.modules.authentication.repository import AuthRepository
 from app.modules.authentication.schemas import (
     AuthSessionResponse,
+    ChangePasswordRequest,
+    DeleteAccountRequest,
     ForgotPasswordRequest,
     LoginRequest,
     LogoutRequest,
@@ -44,9 +47,11 @@ class AuthService:
         self,
         repository: AuthRepository | None = None,
         email_service: EmailService | None = None,
+        storage_service: StorageService | None = None,
     ) -> None:
         self._repository = repository or AuthRepository()
         self._email_service = email_service or ResendEmailService()
+        self._storage_service = storage_service or SupabaseStorageService()
 
     def register(
         self,
@@ -243,3 +248,76 @@ class AuthService:
             raise DatabaseUnavailableError() from exc
 
         return MessageResponse(message="Password updated successfully.")
+
+    def change_password(
+        self,
+        connection: Connection,
+        *,
+        user_id: UUID,
+        payload: ChangePasswordRequest,
+    ) -> MessageResponse:
+        try:
+            user = self._repository.get_user_credentials_by_id(
+                connection,
+                user_id=user_id,
+            )
+        except (PoolTimeout, OperationalError) as exc:
+            raise DatabaseUnavailableError() from exc
+
+        if user is None:
+            raise UnauthorizedError("Account no longer exists.")
+
+        if not verify_password(payload.current_password, user[2]):
+            raise InvalidCredentialsError("Current password is incorrect.")
+
+        new_hash = hash_password(payload.new_password)
+        try:
+            self._repository.update_password_and_revoke_tokens(
+                connection,
+                user_id=user_id,
+                new_password_hash=new_hash,
+            )
+        except (PoolTimeout, OperationalError) as exc:
+            raise DatabaseUnavailableError() from exc
+
+        return MessageResponse(message="Password updated successfully.")
+
+    def delete_account(
+        self,
+        connection: Connection,
+        *,
+        user_id: UUID,
+        payload: DeleteAccountRequest,
+    ) -> MessageResponse:
+        try:
+            user = self._repository.get_user_credentials_by_id(
+                connection,
+                user_id=user_id,
+            )
+        except (PoolTimeout, OperationalError) as exc:
+            raise DatabaseUnavailableError() from exc
+
+        if user is None:
+            raise UnauthorizedError("Account no longer exists.")
+
+        if not verify_password(payload.password, user[2]):
+            raise InvalidCredentialsError("Password is incorrect.")
+
+        try:
+            photo_path = self._repository.delete_user_account(
+                connection,
+                user_id=user_id,
+            )
+        except (PoolTimeout, OperationalError) as exc:
+            raise DatabaseUnavailableError() from exc
+
+        if photo_path:
+            try:
+                self._storage_service.delete_profile_photo(object_path=photo_path)
+            except Exception:
+                logger.warning(
+                    "Failed to delete profile photo during account deletion for user %s",
+                    user_id,
+                )
+
+        return MessageResponse(message="Account deleted successfully.")

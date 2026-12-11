@@ -8,9 +8,12 @@ from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from psycopg import Connection, OperationalError
+from psycopg_pool import PoolTimeout
 
 from app.core.config import settings
-from app.core.exceptions import UnauthorizedError
+from app.core.database import get_db_connection
+from app.core.exceptions import DatabaseUnavailableError, UnauthorizedError
 
 _password_hasher = PasswordHasher(type=Type.ID)
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -75,8 +78,17 @@ def decode_access_token(token: str) -> UUID:
 
 def get_current_user_id(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    connection: Connection = Depends(get_db_connection),
 ) -> UUID:
-    """FastAPI dependency extracting authenticated user_id from Bearer JWT."""
+    """FastAPI dependency extracting and verifying authenticated user_id from Bearer JWT."""
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("Authentication credentials were not provided.")
-    return decode_access_token(credentials.credentials)
+    user_id = decode_access_token(credentials.credentials)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM users WHERE id = %s", (user_id,))
+            if cursor.fetchone() is None:
+                raise UnauthorizedError("Account no longer exists.")
+    except (PoolTimeout, OperationalError) as exc:
+        raise DatabaseUnavailableError() from exc
+    return user_id

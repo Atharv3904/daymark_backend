@@ -379,3 +379,163 @@ def test_db_unavailable_returns_safe_503(client: TestClient) -> None:
         assert res.json()["error_code"] == "DATABASE_UNAVAILABLE"
     finally:
         client.app.dependency_overrides.pop(get_auth_service, None)
+
+
+def test_change_password_success_validation_and_revokes_refresh_tokens(
+    client: TestClient,
+) -> None:
+    # Unauthenticated rejected.
+    unauth = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "Password123", "new_password": "NewPassword456"},
+    )
+    assert unauth.status_code == 401
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "changepw@example.com", "password": "Password123"},
+    )
+    access_token = reg.json()["access_token"]
+    refresh_token = reg.json()["refresh_token"]
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    # Weak new password -> 422.
+    weak = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "Password123", "new_password": "short"},
+    )
+    assert weak.status_code == 422
+
+    # Identical new_password == current_password -> 422.
+    same = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "Password123", "new_password": "Password123"},
+    )
+    assert same.status_code == 422
+
+    # Wrong current password -> 401.
+    wrong = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "WrongPassword", "new_password": "NewPassword456"},
+    )
+    assert wrong.status_code == 401
+
+    # Success -> 200 and revokes refresh tokens.
+    ok = client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "Password123", "new_password": "NewPassword456"},
+    )
+    assert ok.status_code == 200
+
+    assert (
+        client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": refresh_token}
+        ).status_code
+        == 401
+    )
+
+    # Old password fails login; new password succeeds.
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "changepw@example.com", "password": "Password123"},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"email": "changepw@example.com", "password": "NewPassword456"},
+        ).status_code
+        == 200
+    )
+
+
+def test_delete_account_cascades_cleans_photo_and_rejects_old_jwt(
+    client: TestClient,
+    db_connection: Connection,
+) -> None:
+    deleted_photos: list[str] = []
+
+    class _FakeStorage:
+        def upload_profile_photo(self, *, object_path, content, content_type):
+            return object_path
+
+        def delete_profile_photo(self, *, object_path):
+            deleted_photos.append(object_path)
+
+        def create_signed_url(self, *, object_path, expires_in=3600):
+            return f"https://storage.example.test/sign/{object_path}"
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "delete@example.com", "password": "Password123"},
+    )
+    user_id = reg.json()["user_id"]
+    access_token = reg.json()["access_token"]
+    refresh_token = reg.json()["refresh_token"]
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    # Create a task and set a profile_photo_path to verify cascade + storage cleanup.
+    task_res = client.post(
+        "/api/v1/tasks",
+        headers=headers,
+        json={"title": "Task to cascade", "due_date": "2026-12-10"},
+    )
+    assert task_res.status_code == 201
+
+    with db_connection.cursor() as cur:
+        cur.execute(
+            "UPDATE profiles SET profile_photo_path = %s WHERE user_id = %s",
+            (f"{user_id}/avatar_test.png", user_id),
+        )
+    db_connection.commit()
+
+    client.app.dependency_overrides[get_auth_service] = lambda: AuthService(
+        storage_service=_FakeStorage()
+    )
+    try:
+        # Wrong password -> 401.
+        wrong = client.post(
+            "/api/v1/auth/delete-account",
+            headers=headers,
+            json={"password": "WrongPassword"},
+        )
+        assert wrong.status_code == 401
+
+        # Correct password -> 200, cascades DB, deletes photo.
+        ok = client.post(
+            "/api/v1/auth/delete-account",
+            headers=headers,
+            json={"password": "Password123"},
+        )
+        assert ok.status_code == 200
+        assert deleted_photos == [f"{user_id}/avatar_test.png"]
+    finally:
+        client.app.dependency_overrides.pop(get_auth_service, None)
+
+    # DB rows cascaded.
+    with db_connection.cursor() as cur:
+        cur.execute("SELECT 1 FROM users WHERE id = %s", (user_id,))
+        assert cur.fetchone() is None
+        cur.execute("SELECT 1 FROM profiles WHERE user_id = %s", (user_id,))
+        assert cur.fetchone() is None
+        cur.execute("SELECT 1 FROM tasks WHERE user_id = %s", (user_id,))
+        assert cur.fetchone() is None
+        cur.execute("SELECT 1 FROM refresh_tokens WHERE user_id = %s", (user_id,))
+        assert cur.fetchone() is None
+
+    # Previously issued JWT is rejected on protected endpoints.
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    assert client.get("/api/v1/profile", headers=headers).status_code == 401
+    assert client.get("/api/v1/tasks", headers=headers).status_code == 401
+    assert (
+        client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": refresh_token}
+        ).status_code
+        == 401
+    )

@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.database import get_db_connection
 from app.core.exceptions import InvalidUploadError
 from app.core.security import get_current_user_id
+from app.core.storage import get_shared_storage_service
 from app.modules.profile.schemas import (
     ProfileResponse,
     ProfileSettingsResponse,
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/api/v1/profile", tags=["profile"])
 
 
 def get_profile_service() -> ProfileService:
-    return ProfileService()
+    return ProfileService(storage_service=get_shared_storage_service())
 
 
 @router.get(

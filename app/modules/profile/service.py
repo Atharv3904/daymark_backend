@@ -1,3 +1,5 @@
+import logging
+from datetime import time
 from uuid import UUID, uuid4
 
 from psycopg import Connection, OperationalError
@@ -23,6 +25,17 @@ _IMAGE_EXTENSIONS: dict[str, str] = {
     "image/png": "png",
     "image/webp": "webp",
 }
+_ACCEPTED_UPLOAD_CONTENT_TYPES: frozenset[str] = frozenset(
+    {
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/webp",
+        "application/octet-stream",
+    }
+)
+
+logger = logging.getLogger(__name__)
 
 
 def _detect_image_mime(content: bytes) -> str | None:
@@ -105,7 +118,10 @@ class ProfileService:
             raise InvalidUploadError(
                 "Unsupported or invalid image. Allowed formats: JPEG, PNG, WebP."
             )
-        if content_type and content_type.lower() not in _IMAGE_EXTENSIONS:
+        normalized_ct = (
+            content_type.split(";")[0].strip().lower() if content_type else ""
+        )
+        if normalized_ct and normalized_ct not in _ACCEPTED_UPLOAD_CONTENT_TYPES:
             raise InvalidUploadError(
                 "Unsupported image content type. Allowed: JPEG, PNG, WebP."
             )
@@ -125,7 +141,7 @@ class ProfileService:
         ext = _IMAGE_EXTENSIONS[detected_mime]
         new_path = f"{user_id}/avatar_{uuid4().hex}.{ext}"
 
-        photo_url = self._storage.upload_profile_photo(
+        self._storage.upload_profile_photo(
             object_path=new_path,
             content=content,
             content_type=detected_mime,
@@ -138,23 +154,28 @@ class ProfileService:
                 photo_path=new_path,
             )
         except (PoolTimeout, OperationalError) as exc:
+            self._rollback_uploaded_photo(new_path)
             raise DatabaseUnavailableError() from exc
+        except Exception:
+            self._rollback_uploaded_photo(new_path)
+            raise
 
         if updated is None:
+            self._rollback_uploaded_photo(new_path)
             raise ProfileNotFoundError()
 
         if old_path and old_path != new_path:
             try:
                 self._storage.delete_profile_photo(object_path=old_path)
             except Exception:
-                pass
+                logger.warning("Failed to delete previous profile photo %s", old_path)
 
-        return self._to_profile_response(updated, resolved_url=photo_url)
+        return self._to_profile_response(updated)
 
     def delete_photo(
         self,
         connection: Connection,
-        *,
+        *, 
         user_id: UUID,
     ) -> ProfileResponse:
         try:
@@ -169,8 +190,6 @@ class ProfileService:
             raise ProfileNotFoundError()
 
         old_path: str | None = existing[3]
-        if old_path:
-            self._storage.delete_profile_photo(object_path=old_path)
 
         try:
             updated = self._repository.update_photo_path(
@@ -183,6 +202,16 @@ class ProfileService:
 
         if updated is None:
             raise ProfileNotFoundError()
+
+        if old_path:
+            try:
+                self._storage.delete_profile_photo(object_path=old_path)
+            except Exception:
+                logger.warning(
+                    "Failed to delete profile photo %s from storage after DB update",
+                    old_path,
+                )
+
         return self._to_profile_response(updated, resolved_url=None)
 
     def get_settings(
@@ -211,6 +240,23 @@ class ProfileService:
         payload: UpdateProfileSettingsRequest,
     ) -> ProfileSettingsResponse:
         fields = payload.model_dump(exclude_unset=True)
+        if (
+            fields.get("daily_reminder_enabled") is True
+            and fields.get("daily_reminder_time") is None
+        ):
+            try:
+                existing = self._repository.get_settings_by_user_id(
+                    connection,
+                    user_id=user_id,
+                )
+            except (PoolTimeout, OperationalError) as exc:
+                raise DatabaseUnavailableError() from exc
+
+            if existing is None:
+                raise ProfileNotFoundError()
+            if existing[4] is None:
+                fields["daily_reminder_time"] = time(9, 0)
+
         try:
             row = self._repository.update_settings_fields(
                 connection,
@@ -224,6 +270,15 @@ class ProfileService:
             raise ProfileNotFoundError()
         return self._to_settings_response(row)
 
+    def _rollback_uploaded_photo(self, object_path: str) -> None:
+        try:
+            self._storage.delete_profile_photo(object_path=object_path)
+        except Exception:
+            logger.warning(
+                "Failed to roll back uploaded profile photo %s",
+                object_path,
+            )
+
     def _to_profile_response(
         self,
         row: tuple,
@@ -235,7 +290,7 @@ class ProfileService:
             resolved_url
             if resolved_url is not None
             else (
-                self._storage.get_public_url(object_path=photo_path)
+                self._storage.create_signed_url(object_path=photo_path)
                 if photo_path
                 else None
             )

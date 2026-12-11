@@ -89,6 +89,89 @@ class AuthRepository:
             return None
         return row[0], row[1]
 
+    def get_user_credentials_by_id(
+        self,
+        connection: Connection,
+        *,
+        user_id: UUID,
+    ) -> tuple[UUID, str, str] | None:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, email, password_hash
+                FROM users
+                WHERE id = %s
+                """,
+                (user_id,),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            return None
+        return row[0], row[1], row[2]
+
+    def update_password_and_revoke_tokens(
+        self,
+        connection: Connection,
+        *,
+        user_id: UUID,
+        new_password_hash: str,
+    ) -> None:
+        now = datetime.now(UTC)
+        with connection.transaction():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET password_hash = %s,
+                        updated_at = %s,
+                        updated_by = %s
+                    WHERE id = %s
+                    """,
+                    (new_password_hash, now, user_id, user_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE refresh_tokens
+                    SET revoked_at = COALESCE(revoked_at, %s),
+                        updated_at = %s,
+                        updated_by = %s
+                    WHERE user_id = %s AND revoked_at IS NULL
+                    """,
+                    (now, now, user_id, user_id),
+                )
+
+    def delete_user_account(
+        self,
+        connection: Connection,
+        *,
+        user_id: UUID,
+    ) -> str | None:
+        with connection.transaction():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT profile_photo_path
+                    FROM profiles
+                    WHERE user_id = %s
+                    """,
+                    (user_id,),
+                )
+                photo_row = cursor.fetchone()
+                photo_path: str | None = photo_row[0] if photo_row else None
+
+                cursor.execute(
+                    """
+                    DELETE FROM users
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (user_id,),
+                )
+                if cursor.fetchone() is None:
+                    raise UnauthorizedError("Account no longer exists.")
+
+        return photo_path
+
     def create_refresh_token(
         self,
         connection: Connection,

@@ -6,6 +6,7 @@ from psycopg_pool import PoolTimeout
 
 from app.core.database import pool
 from app.core.exceptions import register_exception_handlers
+from app.core.storage import close_shared_storage_service
 from app.modules.authentication.router import router as auth_router
 from app.modules.calendar.router import router as calendar_router
 from app.modules.dashboard.router import router as dashboard_router
@@ -23,6 +24,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    close_shared_storage_service()
     pool.close()
 
 

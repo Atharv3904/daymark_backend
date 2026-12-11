@@ -7,6 +7,8 @@ from app.core.database import get_db_connection
 from app.core.security import get_current_user_id
 from app.modules.authentication.schemas import (
     AuthSessionResponse,
+    ChangePasswordRequest,
+    DeleteAccountRequest,
     ForgotPasswordRequest,
     LoginRequest,
     LogoutRequest,
@@ -115,3 +117,31 @@ def reset_password(
     service: AuthService = Depends(get_auth_service),
 ) -> MessageResponse:
     return service.reset_password(connection, payload)
+
+
+@router.post(
+    "/change-password",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+)
+def change_password(
+    payload: ChangePasswordRequest,
+    user_id: UUID = Depends(get_current_user_id),
+    connection: Connection = Depends(get_db_connection),
+    service: AuthService = Depends(get_auth_service),
+) -> MessageResponse:
+    return service.change_password(connection, user_id=user_id, payload=payload)
+
+
+@router.post(
+    "/delete-account",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+)
+def delete_account(
+    payload: DeleteAccountRequest,
+    user_id: UUID = Depends(get_current_user_id),
+    connection: Connection = Depends(get_db_connection),
+    service: AuthService = Depends(get_auth_service),
+) -> MessageResponse:
+    return service.delete_account(connection, user_id=user_id, payload=payload)

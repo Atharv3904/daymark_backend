@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, field_validator, model_validator
 
 
 def _normalize_email(value: object) -> object:
@@ -88,6 +88,40 @@ class ResetPasswordRequest(BaseModel):
     @classmethod
     def validate_new_password(cls, value: str) -> str:
         return _validate_min_password(value)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Current password is required")
+        return value
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        return _validate_min_password(value)
+
+    @model_validator(mode="after")
+    def validate_passwords_differ(self) -> "ChangePasswordRequest":
+        if self.new_password == self.current_password:
+            raise ValueError("New password must be different from current password")
+        return self
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Password is required")
+        return value
 
 
 class AuthSessionResponse(BaseModel):
